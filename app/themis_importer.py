@@ -101,8 +101,17 @@ class ThemisImporter:
         Raises:
             FileNotFoundError: If script doesn't exist
         """
-        # Get path to sql directory relative to this file
-        sql_dir = Path(__file__).parent.parent / 'sql'
+        import sys
+
+        # Handle both development and PyInstaller frozen environments
+        if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS'):
+            # Running in PyInstaller bundle
+            base_dir = Path(sys._MEIPASS)
+        else:
+            # Running in normal Python environment
+            base_dir = Path(__file__).parent.parent
+
+        sql_dir = base_dir / 'sql'
         script_path = sql_dir / script_name
 
         if not script_path.exists():

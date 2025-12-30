@@ -134,12 +134,9 @@ if not st.session_state.get('analysis_running', False):
         if use_themis:
             st.info("👉 Click \"Start Chatting →\" below to use the AI chatbot!")
             if st.button("Run New Analysis", use_container_width=True):
-                if st.session_state.get('themis_db') is not None:
-                    try:
-                        st.session_state.themis_db.close()
-                    except Exception:
-                        pass
-                st.session_state.themis_db = None
+                # Clear cached database connection
+                from app.db_cache import clear_db_cache
+                clear_db_cache()
                 st.session_state.faiss_index = None
                 st.session_state.faiss_metadata = None
                 st.session_state.chunk_df = None
@@ -168,9 +165,9 @@ if st.session_state.get('analysis_running', False):
     step_details = st.empty()
 
     if use_themis:
-        from app.themis_db import ThemisDB
         from app.themis_importer import ThemisImporter
         from app.themis_embedder import ThemisEmbedder
+        from app.db_cache import get_themis_db
 
         db = None
         try:
@@ -183,14 +180,8 @@ if st.session_state.get('analysis_running', False):
 
             update_progress("Connecting to Themis database...", 0.02)
 
-            if st.session_state.get('themis_db') is not None:
-                try:
-                    st.session_state.themis_db.close()
-                except Exception:
-                    pass
-                st.session_state.themis_db = None
-
-            db = ThemisDB(st.session_state.themis_db_path)
+            # Use cached database connection for better performance
+            db = get_themis_db(st.session_state.themis_db_path)
 
             if not db.is_optimized():
                 update_progress("Optimizing database (first time only)...", 0.05)
@@ -202,14 +193,13 @@ if st.session_state.get('analysis_running', False):
                 importer = ThemisImporter(st.session_state.themis_db_path)
                 importer.optimize(progress_callback=optimize_progress)
 
-                try:
-                    db.close()
-                except Exception:
-                    pass
-                db = ThemisDB(st.session_state.themis_db_path)
+                # Re-get cached connection after optimization
+                from app.db_cache import clear_db_cache
+                clear_db_cache()
+                db = get_themis_db(st.session_state.themis_db_path)
 
             st.session_state.themis_optimized = True
-            st.session_state.themis_db = db
+            st.session_state.themis_db_path = st.session_state.themis_db_path  # Keep path reference
 
             embedder = ThemisEmbedder(db)
 
@@ -247,12 +237,7 @@ if st.session_state.get('analysis_running', False):
             st.error(f"Analysis failed: {str(e)}")
             st.exception(e)
 
-            if db is not None:
-                try:
-                    db.close()
-                except Exception:
-                    pass
-                st.session_state.themis_db = None
+            # Database connection is cached, no need to close
 
             if st.button("Try Again"):
                 st.session_state.analysis_error = None

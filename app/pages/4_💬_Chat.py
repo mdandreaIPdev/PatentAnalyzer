@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from app.app_state import initialize_session_state
 from app.themis_chatbot import ThemisChatbot
-from app.themis_db import ThemisDB
+from app.db_cache import get_current_themis_db
 from app.ui_components import create_navigation_buttons
 
 st.set_page_config(page_title="Chat", page_icon="💬", layout="wide")
@@ -45,10 +45,13 @@ if not st.session_state.get('analysis_complete', False):
 if st.session_state.get('chatbot') is None:
     try:
         with st.spinner("Initializing chatbot..."):
+            # Get cached database connection (don't store in session state)
+            themis_db = get_current_themis_db()
+
             chatbot = ThemisChatbot(
                 faiss_index=st.session_state.faiss_index,
                 faiss_metadata=st.session_state.faiss_metadata,
-                themis_db=st.session_state.themis_db,
+                themis_db=themis_db,
                 model=st.session_state.get('chatbot_model', 'gpt-5.2'),
                 temperature=st.session_state.get('chatbot_temperature', 0.7),
                 reasoning_effort=st.session_state.get('chatbot_reasoning', 'medium'),
@@ -225,7 +228,8 @@ with st.sidebar:
     # Available buckets
     with st.expander("📊 Available Buckets", expanded=False):
         try:
-            buckets = st.session_state.themis_db.list_buckets()
+            themis_db = get_current_themis_db()
+            buckets = themis_db.list_buckets()
             for bucket in buckets:
                 st.caption(f"• {bucket}")
         except Exception as e:

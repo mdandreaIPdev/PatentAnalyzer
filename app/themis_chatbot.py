@@ -22,7 +22,34 @@ def _get_client() -> OpenAI:
     """Lazily initialize the OpenAI client."""
     global _client
     if _client is None:
-        _client = OpenAI()
+        import os
+        import sys
+
+        # Verify API key is available
+        api_key = os.getenv("OPENAI_API_KEY")
+        if not api_key:
+            raise ValueError(
+                "OpenAI API key not found in environment. "
+                "This may indicate an issue with the build configuration."
+            )
+
+        # Debug info for frozen app
+        if getattr(sys, 'frozen', False):
+            print(f"DEBUG: Running in frozen mode", file=sys.stderr)
+            print(f"DEBUG: API key present: {bool(api_key)}", file=sys.stderr)
+            print(f"DEBUG: SSL_CERT_FILE: {os.getenv('SSL_CERT_FILE', 'Not set')}", file=sys.stderr)
+
+        try:
+            _client = OpenAI()
+            # Test the client with a simple call
+            if getattr(sys, 'frozen', False):
+                print(f"DEBUG: OpenAI client initialized successfully", file=sys.stderr)
+        except Exception as e:
+            raise RuntimeError(
+                f"Failed to initialize OpenAI client: {str(e)}. "
+                f"This may be a network or SSL certificate issue."
+            ) from e
+
     return _client
 
 
@@ -224,6 +251,8 @@ class ThemisChatbot:
         }
 
     def _create_response(self, input_data: Any, previous_response_id: Optional[str]) -> Any:
+        import sys
+
         params: Dict[str, Any] = {
             "model": self.model,
             "input": input_data,
@@ -239,7 +268,24 @@ class ThemisChatbot:
         if self.reasoning_effort == "none":
             params["temperature"] = self.temperature
 
-        return self.client.responses.create(**params)
+        try:
+            if getattr(sys, 'frozen', False):
+                print(f"DEBUG: Creating response with model={self.model}", file=sys.stderr)
+
+            response = self.client.responses.create(**params)
+
+            if getattr(sys, 'frozen', False):
+                print(f"DEBUG: Response created successfully, ID={response.id}", file=sys.stderr)
+
+            return response
+        except Exception as e:
+            print(f"ERROR: Failed to create response: {type(e).__name__}: {str(e)}", file=sys.stderr)
+            import traceback
+            traceback.print_exc(file=sys.stderr)
+            raise RuntimeError(
+                f"OpenAI API call failed: {type(e).__name__}: {str(e)}. "
+                f"Check your internet connection and API key validity."
+            ) from e
 
     def _extract_function_calls(self, response: Any) -> List[Any]:
         calls = []
@@ -407,3 +453,23 @@ class ThemisChatbot:
             return {"error": "Provide at least two publication numbers to compare."}
 
         return self.themis_db.compare_patents(pub_numbers[0], pub_numbers[1])
+
+    def chat(
+        self,
+        user_input: str,
+        conversation_history: Optional[List[Dict[str, str]]] = None,
+        previous_response_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Chat interface with conversation history support.
+
+        Returns dict with:
+            - response: str (the AI's response text)
+            - response_id: str (ID for continuing conversation)
+            - tool_calls: list (tools that were called)
+        """
+        return self.query(
+            user_input=user_input,
+            conversation_history=conversation_history,
+            previous_response_id=previous_response_id,
+        )

@@ -85,17 +85,28 @@ project_name = st.text_input(
     help="Enter a descriptive name for your project"
 )
 
-# Generate default save path based on project name
+# Generate default save path based on project name (use Downloads folder)
 default_filename = f"{project_name.replace(' ', '_')}.patentproj"
-default_save_path = st.session_state.get('project_path') or str(Path.cwd() / default_filename)
+downloads_folder = Path.home() / "Downloads"
+default_save_path = st.session_state.get('project_path') or str(downloads_folder / default_filename)
 
 save_path = st.text_input(
     "Save Location",
     value=default_save_path,
-    help="Full path including filename (e.g., C:\\Users\\YourName\\Documents\\MyProject.patentproj). Leave as default to save in current folder."
+    help="Full path including filename (e.g., C:\\Users\\YourName\\Documents\\MyProject.patentproj). Default location is your Downloads folder."
 )
 
 if st.button("💾 Save Project", type="primary", use_container_width=True):
+    # Ensure save directory exists
+    save_dir = Path(save_path).parent
+    try:
+        save_dir.mkdir(parents=True, exist_ok=True)
+    except Exception as e:
+        st.error(f"❌ Cannot create directory: {save_dir}")
+        st.error(f"Error: {e}")
+        st.info("💡 Try saving to your Desktop or Documents folder instead")
+        st.stop()
+
     # Validate we have data to save
     if use_themis:
         # Themis mode validation
@@ -114,23 +125,28 @@ if st.button("💾 Save Project", type="primary", use_container_width=True):
                         'chatbot_max_tokens': st.session_state.get('chatbot_max_tokens', 2000),
                     }
 
+                    # Ensure chat data has proper defaults
+                    chat_sessions = st.session_state.get('chat_sessions') or []
+                    current_session = st.session_state.get('current_session') or {
+                        'messages': [],
+                        'response_ids': [],
+                        'tool_calls': [],
+                        'created_at': datetime.now(),
+                        'title': 'New Conversation'
+                    }
+                    themis_metadata = st.session_state.get('themis_metadata') or {}
+
                     # Save Themis project
                     ProjectManager.save_themis_project(
                         project_path=Path(save_path),
                         themis_db_path=st.session_state.themis_db_path,
                         faiss_index=st.session_state.faiss_index,
                         faiss_metadata=st.session_state.get('faiss_metadata', []),
-                        chat_sessions=st.session_state.get('chat_sessions', []),
-                        current_session=st.session_state.get('current_session', {
-                            'messages': [],
-                            'response_ids': [],
-                            'tool_calls': [],
-                            'created_at': datetime.now(),
-                            'title': 'New Conversation'
-                        }),
+                        chat_sessions=chat_sessions,
+                        current_session=current_session,
                         settings=settings,
                         project_name=project_name,
-                        themis_metadata=st.session_state.get('themis_metadata')
+                        themis_metadata=themis_metadata
                     )
 
                     # Update session state
@@ -241,26 +257,24 @@ if st.button("📂 Load Project", use_container_width=True):
 
                 if is_themis:
                     # Load Themis project
-                    from app.themis_db import ThemisDB
+                    from app.db_cache import get_themis_db, clear_db_cache
 
                     project_data = ProjectManager.load_themis_project(project_to_load)
 
-                    # Close existing DB connection if any
-                    if st.session_state.get('themis_db') is not None:
-                        try:
-                            st.session_state.themis_db.close()
-                        except Exception:
-                            pass
+                    # Clear any existing cached connection
+                    clear_db_cache()
 
                     # Update session state for Themis mode
                     st.session_state.use_themis = True
                     st.session_state.themis_db_path = project_data['themis_db_path']
-                    st.session_state.themis_db = ThemisDB(project_data['themis_db_path'])
                     st.session_state.faiss_index = project_data['faiss_index']
                     st.session_state.faiss_metadata = project_data['faiss_metadata']
                     st.session_state.chat_sessions = project_data['chat_sessions']
                     st.session_state.current_session = project_data['current_session']
-                    st.session_state.themis_metadata = st.session_state.themis_db.get_metadata()
+
+                    # Get metadata from cached connection
+                    themis_db = get_themis_db(project_data['themis_db_path'])
+                    st.session_state.themis_metadata = themis_db.get_metadata()
 
                     # Load settings
                     settings = project_data['settings']

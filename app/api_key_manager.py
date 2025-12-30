@@ -11,7 +11,7 @@ import base64
 
 
 # This will be replaced during build with the actual encoded key
-EMBEDDED_API_KEY = "PLACEHOLDER_API_KEY"
+EMBEDDED_API_KEY = "c2stcHJvai1MekZsc1MtVjdOQ2U1NEVCMDRpS3RoeVd6alhWVDhKbG5heldyU0ZMNF9yQkFCUzF6cTg2dzIyTHRIRlkyanBHc2pEYnF3WDZmZlQzQmxia0ZKYzUzS1BQS2txamNYcmNtbENfVFZ0WkVEV0JMOVk3aWlhOFZfSjFwRldYVnUtSTdLZVhsRVdiM2tlR3NWX1RnNXdBbnpCSURHb0E="
 
 
 def get_api_key() -> Optional[str]:

@@ -210,8 +210,8 @@ class ProjectManager:
                     'total_patents': themis_metadata.get('total_patents', 0) if themis_metadata else 0,
                     'analyzed_patents': themis_metadata.get('analyzed_patents', 0) if themis_metadata else 0,
                     'bucket_count': themis_metadata.get('bucket_count', 0) if themis_metadata else 0,
-                    'chat_sessions': len(chat_sessions),
-                    'total_messages': sum(len(s.get('messages', [])) for s in chat_sessions) + len(current_session.get('messages', [])),
+                    'chat_sessions': len(chat_sessions) if chat_sessions else 0,
+                    'total_messages': (sum(len(s.get('messages', [])) for s in chat_sessions if s) if chat_sessions else 0) + (len(current_session.get('messages', [])) if current_session else 0),
                 }
             }
             with open(tmp_path / 'manifest.json', 'w') as f:

@@ -39,6 +39,15 @@ import base64
 # Set API key
 os.environ["OPENAI_API_KEY"] = base64.b64decode("{encoded_key}").decode('utf-8')
 
+# Configure SSL certificates for frozen app
+if getattr(sys, 'frozen', False):
+    # Running in PyInstaller bundle
+    import certifi
+    os.environ['SSL_CERT_FILE'] = certifi.where()
+    os.environ['REQUESTS_CA_BUNDLE'] = certifi.where()
+    # Also set for httpx (used by OpenAI SDK)
+    os.environ['HTTPX_CA_BUNDLE'] = certifi.where()
+
 # Mock pandas._numba to avoid import errors
 import types
 pandas_numba_mock = types.ModuleType('pandas.core._numba')
@@ -188,6 +197,8 @@ def build_executable():
         "--log-level", "WARN",
         # Add the entire app directory
         "--add-data=app;app",
+        # Add SQL scripts directory (required for Themis database optimization)
+        "--add-data=sql;sql",
     ]
 
     # Include runtime data if present
@@ -207,6 +218,10 @@ def build_executable():
         "pandas",
         "numpy",
         "openai",
+        "openai.resources",
+        "openai.resources.responses",
+        "openai._client",
+        "openai._base_client",
         "tiktoken",
         "tiktoken_ext",
         "tiktoken_ext.openai_public",
@@ -217,13 +232,21 @@ def build_executable():
         "pyarrow",
         "click",
         "blinker",
+        "httpx",
+        "httpcore",
+        "anyio",
+        "sniffio",
+        "certifi",
+        "ssl",
+        "h11",
+        "socksio",
     ]
 
     for imp in hidden_imports:
         cmd.extend(["--hidden-import", imp])
 
     # Collect packages (including all data files)
-    for pkg in ["streamlit", "openai", "altair", "pyarrow", "tiktoken"]:
+    for pkg in ["streamlit", "openai", "altair", "pyarrow", "tiktoken", "httpx", "certifi", "httpcore"]:
         cmd.extend(["--collect-all", pkg])
 
     # Exclude problematic modules

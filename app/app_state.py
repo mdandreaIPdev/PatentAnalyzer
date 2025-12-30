@@ -10,6 +10,12 @@ from typing import Any, Dict
 def initialize_session_state():
     """Initialize all session state variables with default values."""
 
+    # PERFORMANCE: Only initialize once per session
+    if st.session_state.get('_initialized', False):
+        return
+
+    st.session_state._initialized = True
+
     defaults: Dict[str, Any] = {
         # File uploads
         'questions_file': None,
@@ -22,9 +28,9 @@ def initialize_session_state():
         'num_patent_files': 0,
 
         # Themis integration
-        'use_themis': False,  # True if using Themis DB mode
+        'use_themis': True,  # True if using Themis DB mode (DEFAULT)
         'themis_db_path': None,  # Path to Themis .db file
-        'themis_db': None,  # ThemisDB instance
+        # NOTE: themis_db is NOT stored in session state - use get_current_themis_db() instead
         'themis_metadata': None,  # DB metadata (patent counts, etc.)
         'themis_optimized': False,  # Whether DB has been optimized
         'faiss_index': None,  # FAISS index for semantic search
