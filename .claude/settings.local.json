@@ -1,0 +1,27 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python:*)",
+      "Bash(dir /b)",
+      "Bash(cat .env)",
+      "Bash(AUTO_CONFIRM_BUILD=yes python build_exe_proper.py)",
+      "Bash(set AUTO_CONFIRM_BUILD=yes)",
+      "Bash(dir)",
+      "Bash(PatentAnalyzer.exe)",
+      "Bash(./PatentAnalyzer.exe)",
+      "Bash(netstat -ano)",
+      "Bash(findstr :8501)",
+      "Bash(taskkill /F /PID 12952)",
+      "Bash(taskkill //F //PID 12952)",
+      "Bash(dir \"C:\\Users\\someb\\OneDrive\\Desktop\\Dev\\Distributed HVAC\" /B)",
+      "Bash(sqlite3:*)",
+      "Bash(dir:*)",
+      "Bash(del \"THEMIS_DATABASE_REQUIREMENTS.md\")",
+      "WebFetch(domain:platform.openai.com)",
+      "Bash(mkdir:*)",
+      "Bash(ls:*)"
+    ],
+    "deny": [],
+    "ask": []
+  }
+}

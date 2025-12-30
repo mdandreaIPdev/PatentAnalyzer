@@ -1,0 +1,74 @@
+# CSV and DB files
+*.csv
+*.CSV
+*.db
+*.DB
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual environments
+venv/
+env/
+ENV/
+.venv
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Project specific
+*.patentproj
+*.parquet
+matches.parquet
+plumbing_matches.parquet
+
+# Build artifacts
+*.exe
+*.spec
+simple_launcher.py
+dist_portable/
+
+# Logs
+*.log
+
+# Temporary files
+*.tmp
+*.temp
+nul
+
+# Data directory (if contains sensitive data)
+data/*.csv
+data/*.db
+

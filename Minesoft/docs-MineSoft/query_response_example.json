@@ -1,0 +1,94 @@
+Request
+curl -X POST https://origin-api.minesoft.com/v1/query/ \
+-d "query=ai%3D%28%22ai+agents+for+drafting+patents%22%2C20%29&start=0&rows=20&sort=score&group=publication&fl=pn" \
+-H "Content-Type: application/x-www-form-urlencoded" \
+-H "Authorization: Bearer jOZfQ3EgehJ7FNMoN7GZl2JN293yF75VWP9a6YjQ"
+Response
+{
+    "numFound": 20,
+    "start": 0,
+    "maxScore": 0.87697303,
+    "numFoundExact": true,
+    "docs": [
+        {
+            "id": "US-11966688-B1",
+            "score": 0.87697303
+        },
+        {
+            "id": "US-20240303416-A1",
+            "score": 0.86199963
+        },
+        {
+            "id": "US-20240220714-A1",
+            "score": 0.86199963
+        },
+        {
+            "id": "WO-1998026343-A3",
+            "score": 0.839857
+        },
+        {
+            "id": "US-20200043112-A1",
+            "score": 0.8337723
+        },
+        {
+            "id": "WO-1998026343-A2",
+            "score": 0.832817
+        },
+        {
+            "id": "KR-20200070506-A",
+            "score": 0.8298354
+        },
+        {
+            "id": "US-20240152523-A1",
+            "score": 0.8246356
+        },
+        {
+            "id": "US-20220222263-A1",
+            "score": 0.8241925
+        },
+        {
+            "id": "KR-20170070681-A",
+            "score": 0.8240335
+        },
+        {
+            "id": "KR-20200029116-A",
+            "score": 0.8234881
+        },
+        {
+            "id": "JP-2025046277-A",
+            "score": 0.82174814
+        },
+        {
+            "id": "US-20130317994-A1",
+            "score": 0.82145965
+        },
+        {
+            "id": "US-20070226250-A1",
+            "score": 0.82111055
+        },
+        {
+            "id": "KR-20250048944-A",
+            "score": 0.8195159
+        },
+        {
+            "id": "US-20070220041-A1",
+            "score": 0.8185248
+        },
+        {
+            "id": "US-20060036632-A1",
+            "score": 0.8169335
+        },
+        {
+            "id": "WO-2025017478-A1",
+            "score": 0.816537
+        },
+        {
+            "id": "TR-2023018197-A2",
+            "score": 0.816505
+        },
+        {
+            "id": "WO-2008127340-A1",
+            "score": 0.8164559
+        }
+    ]
+}
