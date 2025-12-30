@@ -40,9 +40,11 @@ ENV/
 .env.local
 .env.*.local
 
-# IDE
+# IDE and editor files
 .vscode/
 .idea/
+.claude/
+.streamlit/
 *.swp
 *.swo
 *~
@@ -59,6 +61,33 @@ plumbing_matches.parquet
 *.spec
 simple_launcher.py
 dist_portable/
+
+# Debugging and analysis scripts (not needed in repo)
+analyze_*.py
+examine_*.py
+debug_*.py
+check_*.py
+inspect_*.py
+test_*.py
+!tests/
+
+# Minesoft example files (too large, not needed)
+Minesoft/docs-MineSoft/*.json
+Minesoft/docs-MineSoft/*.ts
+Minesoft/MineSoft-Claude.md
+Minesoft/README.md
+
+# Old/unused files
+*_old.py
+*_old.*
+dashboard_old.py
+
+# Internal documentation (not needed in public repo)
+HANDOFF_NOTES.md
+IMPLEMENTATION_PROGRESS.md
+IMPLEMENTATION_SUMMARY.md
+PROMPT_FOR_NEXT_AGENT.md
+THEMIS_INTEGRATION_IMPLEMENTATION_PLAN.md
 
 # Logs
 *.log
