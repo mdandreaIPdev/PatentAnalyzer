@@ -498,6 +498,15 @@ class PatentAnalyzerApp:
                 verbosity=self.state.get('chatbot_verbosity', 'medium'),
             )
 
+            # Store debug info about loaded instructions
+            if hasattr(self.state['chatbot'], '_instructions_debug'):
+                self.state['chatbot_debug'] = self.state['chatbot']._instructions_debug
+            else:
+                self.state['chatbot_debug'] = {
+                    'bucket_count': 'Unknown',
+                    'total_chars': len(self.state['chatbot'].instructions)
+                }
+
         # Initialize current session if needed
         if not self.state.get('current_session'):
             self.state['current_session'] = {
@@ -542,13 +551,9 @@ class PatentAnalyzerApp:
             self.chat_input.value = ""
             self.page.update()
 
-            # Get AI response in background
-            import threading
-            thread = threading.Thread(
-                target=lambda: self.get_ai_response(user_msg),
-                daemon=True
-            )
-            thread.start()
+            # Get AI response using Flet's async task runner
+            # This properly integrates with Flet's event loop for UI updates
+            self.page.run_task(self.get_ai_response_async(user_msg))
 
         send_btn = ft.IconButton(
             icon=Icons.SEND,
@@ -569,6 +574,9 @@ class PatentAnalyzerApp:
                 reasoning_effort=self.state.get('chatbot_reasoning', 'medium'),
                 verbosity=self.state.get('chatbot_verbosity', 'medium'),
             )
+            # Update debug info
+            if hasattr(self.state['chatbot'], '_instructions_debug'):
+                self.state['chatbot_debug'] = self.state['chatbot']._instructions_debug
             if e:
                 self.page.update()
 
@@ -584,9 +592,14 @@ class PatentAnalyzerApp:
             self.state['chatbot_temperature'] = e.control.value
             update_settings(e)
 
+        # Get debug info about study structure
+        debug_info = self.state.get('chatbot_debug', {})
+        bucket_count = debug_info.get('bucket_count', 'Unknown')
+        buckets_loaded = debug_info.get('buckets_loaded', [])
+
         settings_panel = ft.ExpansionTile(
             title=ft.Text("Settings"),
-            subtitle=ft.Text("Reasoning and verbosity settings"),
+            subtitle=ft.Text(f"Reasoning settings | {bucket_count} buckets in study"),
             controls=[
                 ft.Container(
                     content=ft.Column([
@@ -622,6 +635,11 @@ class PatentAnalyzerApp:
                             label="{value}",
                             on_change=on_temperature_change,
                         ),
+                        ft.Container(height=10),
+                        ft.Divider(),
+                        ft.Text("Study Info", size=14, weight=ft.FontWeight.BOLD),
+                        ft.Text(f"Buckets available: {bucket_count}", size=12),
+                        ft.Text(f"AI can use get_study_info tool to retrieve bucket definitions on-demand", size=10, color=ft.Colors.GREY_700),
                     ]),
                     padding=10,
                 )
@@ -790,8 +808,10 @@ class PatentAnalyzerApp:
         if update:
             self.page.update()
 
-    def get_ai_response(self, user_msg):
-        """Get AI response in background thread"""
+    async def get_ai_response_async(self, user_msg):
+        """Get AI response asynchronously - integrates with Flet's event loop"""
+        import asyncio
+
         thinking_msg = None
         try:
             # Show thinking indicator
@@ -811,12 +831,16 @@ class PatentAnalyzerApp:
             conversation_history = self.state['current_session']['messages'][:-1]
             previous_response_id = self.state['current_session'].get('previous_response_id')
 
-            # Get response from chatbot
+            # Run the blocking API call in a thread pool to not block the event loop
             chatbot = self.state['chatbot']
-            result = chatbot.chat(
-                user_input=user_msg,
-                conversation_history=conversation_history,
-                previous_response_id=previous_response_id,
+            loop = asyncio.get_event_loop()
+            result = await loop.run_in_executor(
+                None,  # Use default thread pool
+                lambda: chatbot.chat(
+                    user_input=user_msg,
+                    conversation_history=conversation_history,
+                    previous_response_id=previous_response_id,
+                )
             )
 
             # Remove thinking indicator
@@ -833,6 +857,8 @@ class PatentAnalyzerApp:
 
             # Store response ID for next message
             self.state['current_session']['previous_response_id'] = result.get('response_id')
+
+            # UI update happens automatically when async function returns to event loop
 
         except Exception as e:
             # Remove thinking indicator if it exists

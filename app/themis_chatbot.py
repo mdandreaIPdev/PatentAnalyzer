@@ -40,7 +40,9 @@ def _get_client() -> OpenAI:
             print(f"DEBUG: SSL_CERT_FILE: {os.getenv('SSL_CERT_FILE', 'Not set')}", file=sys.stderr)
 
         try:
-            _client = OpenAI()
+            # Set timeout to 10 minutes max (600 seconds)
+            # This prevents infinite hangs on API calls
+            _client = OpenAI(timeout=600.0)
             # Test the client with a simple call
             if getattr(sys, 'frozen', False):
                 print(f"DEBUG: OpenAI client initialized successfully", file=sys.stderr)
@@ -76,12 +78,64 @@ class ThemisChatbot:
         self.reasoning_effort = reasoning_effort
         self.verbosity = verbosity
         self.tools = self._build_tools()
-        self.instructions = (
-            "You are a patent analysis assistant for Themis landscape databases. "
-            "Use tools to retrieve factual results, then summarize clearly. "
-            "Always cite publication numbers when referencing patents. "
-            "If results are empty, say so and suggest a follow-up query."
-        )
+        self.instructions = self._build_instructions()
+
+    def _build_instructions(self) -> str:
+        """Build system prompt that tells the LLM about the study structure."""
+        # Get bucket names (just names, not full definitions)
+        try:
+            bucket_names = self.themis_db.list_buckets()
+            bucket_list = ", ".join(bucket_names) if bucket_names else "No buckets found"
+            bucket_count = len(bucket_names) if bucket_names else 0
+        except Exception:
+            bucket_list = "Unable to load bucket list"
+            bucket_count = 0
+
+        instructions = f"""You are a patent analysis assistant for a Themis landscape study database.
+
+## About This Study
+This database contains patents that have been analyzed and categorized into {bucket_count} technology buckets. Each patent has been scored (0.0-1.0) against each bucket based on relevance to that category.
+
+The buckets in this study are: {bucket_list}
+
+## Available Tools
+Use these tools to retrieve information from the study:
+
+**Understanding the Study:**
+- **get_study_info**: Get bucket definitions and what each category means. Use this when you need to understand what a bucket represents.
+- **get_landscape_analytics**: Get high-level insights about the dataset - top assignees, filing trends, date ranges, bucket activity comparisons, growth patterns. Use this for "big picture" questions.
+
+**Searching Patents:**
+- **semantic_search**: Find patents by meaning/concept similarity to a query.
+- **bucket_query**: Get top-scoring patents in a specific bucket.
+- **hybrid_search**: Combine semantic search with bucket score filtering.
+
+**Competitive Intelligence:**
+- **competitive_analysis**: Analyze an assignee's patent portfolio across buckets.
+- **compare_patents**: Compare bucket scores between two patents.
+
+## When to Use Each Tool
+- "What is single-phase cooling?" → get_study_info(bucket_name="single-phase")
+- "Who are the top filers?" → get_landscape_analytics(analysis_type="top_assignees")
+- "Is two-phase cooling growing?" → get_landscape_analytics(analysis_type="bucket_comparison")
+- "Show me patents about heat exchangers" → semantic_search(query="heat exchangers")
+- "What's Intel working on?" → competitive_analysis(assignee="Intel")
+- "Filing trends for Samsung" → get_landscape_analytics(analysis_type="filing_trends", assignee="Samsung")
+
+## Important Guidelines
+- For high-level questions (trends, top companies, growth), use get_landscape_analytics first.
+- For understanding bucket meanings, use get_study_info first.
+- Always cite publication numbers when referencing specific patents.
+- If results are empty, explain why and suggest alternative queries."""
+
+        # Store debug info
+        self._instructions_debug = {
+            'bucket_count': bucket_count,
+            'total_chars': len(instructions),
+            'buckets_loaded': bucket_names if bucket_count > 0 else []
+        }
+
+        return instructions
 
     def _build_tools(self) -> List[Dict[str, Any]]:
         return [
@@ -193,6 +247,55 @@ class ThemisChatbot:
                         }
                     },
                     "required": ["publication_numbers"],
+                },
+            },
+            {
+                "type": "function",
+                "name": "get_study_info",
+                "description": "Get information about the study structure, including bucket definitions and what each category means. Use this to understand what the buckets represent before answering questions about them.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "bucket_name": {
+                            "type": "string",
+                            "description": "Optional: specific bucket name to get detailed definition for. If omitted, returns overview of all buckets.",
+                        },
+                        "include_stats": {
+                            "type": "boolean",
+                            "description": "Whether to include patent count statistics per bucket",
+                            "default": True,
+                        },
+                    },
+                    "required": [],
+                },
+            },
+            {
+                "type": "function",
+                "name": "get_landscape_analytics",
+                "description": "Get high-level analytics and trends about the patent landscape. Use this for questions about top assignees, filing trends over time, which buckets are growing, market overview, etc.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "analysis_type": {
+                            "type": "string",
+                            "enum": ["overview", "top_assignees", "filing_trends", "bucket_comparison", "assignee_growth"],
+                            "description": "Type of analysis: 'overview' for general stats, 'top_assignees' for leading companies, 'filing_trends' for year-over-year trends, 'bucket_comparison' for comparing activity across buckets, 'assignee_growth' for companies with changing activity",
+                        },
+                        "bucket_name": {
+                            "type": "string",
+                            "description": "Optional: filter analysis to a specific bucket",
+                        },
+                        "assignee": {
+                            "type": "string",
+                            "description": "Optional: filter analysis to a specific assignee/company",
+                        },
+                        "top_n": {
+                            "type": "integer",
+                            "description": "Number of top results to return (default: 10)",
+                            "default": 10,
+                        },
+                    },
+                    "required": ["analysis_type"],
                 },
             },
         ]
@@ -339,6 +442,10 @@ class ThemisChatbot:
             return self._tool_competitive_analysis(args)
         if name == "compare_patents":
             return self._tool_compare_patents(args)
+        if name == "get_study_info":
+            return self._tool_get_study_info(args)
+        if name == "get_landscape_analytics":
+            return self._tool_get_landscape_analytics(args)
         return {"error": f"Unknown tool: {name}"}
 
     def _tool_semantic_search(self, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -453,6 +560,152 @@ class ThemisChatbot:
             return {"error": "Provide at least two publication numbers to compare."}
 
         return self.themis_db.compare_patents(pub_numbers[0], pub_numbers[1])
+
+    def _tool_get_study_info(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Get study structure information including bucket definitions."""
+        bucket_name = args.get("bucket_name", "").strip() if args.get("bucket_name") else None
+        include_stats = args.get("include_stats", True)
+
+        try:
+            # Get all bucket definitions
+            bucket_defs = self.themis_db.get_bucket_definitions()
+
+            if bucket_name:
+                # Return detailed info for specific bucket
+                matching = [b for b in bucket_defs if bucket_name.lower() in b['name'].lower()]
+                if not matching:
+                    return {
+                        "error": f"Bucket '{bucket_name}' not found",
+                        "available_buckets": [b['name'] for b in bucket_defs]
+                    }
+
+                bucket = matching[0]
+                result = {
+                    "bucket_name": bucket['name'],
+                    "definition": bucket.get('criteria', 'No definition available'),
+                }
+
+                # Add stats if requested
+                if include_stats and self.themis_db.is_optimized():
+                    try:
+                        leaders = self.themis_db.find_bucket_leaders(bucket['name'], top_n=5, min_score=0.7)
+                        result["top_patents"] = leaders
+                        result["high_score_count"] = len(self.themis_db.find_bucket_leaders(bucket['name'], top_n=1000, min_score=0.7))
+                    except Exception:
+                        pass
+
+                return result
+
+            else:
+                # Return overview of all buckets
+                result = {
+                    "study_overview": {
+                        "total_buckets": len(bucket_defs),
+                        "bucket_definitions": []
+                    }
+                }
+
+                for bucket in bucket_defs:
+                    bucket_info = {
+                        "name": bucket['name'],
+                        "definition": bucket.get('criteria', 'No definition available'),
+                    }
+
+                    # Add stats if requested
+                    if include_stats and self.themis_db.is_optimized():
+                        try:
+                            high_score_patents = self.themis_db.find_bucket_leaders(bucket['name'], top_n=1000, min_score=0.7)
+                            bucket_info["patents_with_high_score"] = len(high_score_patents)
+                        except Exception:
+                            bucket_info["patents_with_high_score"] = "N/A"
+
+                    result["study_overview"]["bucket_definitions"].append(bucket_info)
+
+                return result
+
+        except Exception as e:
+            return {"error": f"Failed to retrieve study info: {str(e)}"}
+
+    def _tool_get_landscape_analytics(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Get high-level analytics about the patent landscape."""
+        analysis_type = args.get("analysis_type", "overview")
+        bucket_name = args.get("bucket_name", "").strip() if args.get("bucket_name") else None
+        assignee = args.get("assignee", "").strip() if args.get("assignee") else None
+        top_n = int(args.get("top_n", 10))
+
+        try:
+            if analysis_type == "overview":
+                # General dataset overview
+                metadata = self.themis_db.get_metadata()
+                date_range = self.themis_db.get_date_range()
+                top_assignees = self.themis_db.get_top_assignees(top_n=5)
+                bucket_names = self.themis_db.list_buckets()
+
+                return {
+                    "dataset_overview": {
+                        "total_patents": metadata.get('total_patents', 0),
+                        "analyzed_patents": metadata.get('analyzed_patents', 0),
+                        "number_of_buckets": metadata.get('bucket_count', 0),
+                        "bucket_names": bucket_names,
+                        "unique_assignees": metadata.get('assignee_count', 0),
+                        "application_year_range": f"{date_range.get('min_year', 'N/A')} - {date_range.get('max_year', 'N/A')}",
+                        "top_5_assignees": top_assignees,
+                        "filing_by_year": date_range.get('patents_by_year', [])[-10:]  # Last 10 years
+                    }
+                }
+
+            elif analysis_type == "top_assignees":
+                # Top assignees, optionally filtered by bucket
+                results = self.themis_db.get_top_assignees(
+                    top_n=top_n,
+                    bucket_name=bucket_name,
+                    min_score=0.7 if bucket_name else 0.0
+                )
+                return {
+                    "top_assignees": results,
+                    "filter": {"bucket": bucket_name} if bucket_name else "all patents"
+                }
+
+            elif analysis_type == "filing_trends":
+                # Filing trends over time
+                trends = self.themis_db.get_filing_trends(
+                    bucket_name=bucket_name,
+                    assignee=assignee,
+                    min_score=0.7
+                )
+                return {
+                    "filing_trends": trends,
+                    "filter": {
+                        "bucket": bucket_name if bucket_name else "all",
+                        "assignee": assignee if assignee else "all"
+                    }
+                }
+
+            elif analysis_type == "bucket_comparison":
+                # Compare activity across buckets
+                comparison = self.themis_db.get_bucket_activity_comparison(
+                    min_score=0.7,
+                    recent_years=5
+                )
+                return {
+                    "bucket_comparison": comparison,
+                    "analysis_period": "last 5 years vs prior 5 years",
+                    "min_relevance_score": 0.7
+                }
+
+            elif analysis_type == "assignee_growth":
+                # Assignees with growing/declining activity
+                growth = self.themis_db.get_assignee_growth(top_n=top_n, recent_years=5)
+                return {
+                    "assignee_growth_trends": growth,
+                    "analysis_period": "last 5 years vs prior 5 years"
+                }
+
+            else:
+                return {"error": f"Unknown analysis_type: {analysis_type}. Use: overview, top_assignees, filing_trends, bucket_comparison, or assignee_growth"}
+
+        except Exception as e:
+            return {"error": f"Analytics failed: {str(e)}"}
 
     def chat(
         self,

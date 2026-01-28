@@ -17,20 +17,16 @@ _db_cache = {}
 
 
 if USE_STREAMLIT:
-    @st.cache_resource
+    # REMOVED @st.cache_resource - it was causing silent hangs
     def get_themis_db(db_path: str) -> ThemisDB:
         """
-        Get a cached Themis database connection.
-
-        This function uses Streamlit's @st.cache_resource to maintain
-        a single database connection across page navigations, avoiding
-        the performance overhead of recreating connections.
+        Get a Themis database connection.
 
         Args:
             db_path: Path to Themis database file
 
         Returns:
-            ThemisDB instance (cached)
+            ThemisDB instance
         """
         return ThemisDB(db_path)
 else:

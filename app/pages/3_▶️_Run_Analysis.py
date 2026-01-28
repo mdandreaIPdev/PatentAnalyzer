@@ -178,10 +178,10 @@ if st.session_state.get('analysis_running', False):
                 progress_bar.progress(progress_value)
                 status_text.text(message)
 
-            update_progress("Connecting to Themis database...", 0.02)
-
-            # Use cached database connection for better performance
+            update_progress("Connecting to database...", 0.02)
             db = get_themis_db(st.session_state.themis_db_path)
+
+            update_progress("Checking optimization status...", 0.03)
 
             if not db.is_optimized():
                 update_progress("Optimizing database (first time only)...", 0.05)

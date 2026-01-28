@@ -235,6 +235,28 @@ with st.sidebar:
         except Exception as e:
             st.caption(f"Error loading buckets: {e}")
 
+    # Debug: Show if bucket definitions are loaded into system prompt
+    with st.expander("🔍 System Prompt Debug", expanded=False):
+        try:
+            chatbot = st.session_state.get('chatbot')
+            if chatbot and hasattr(chatbot, '_instructions_debug'):
+                debug_info = chatbot._instructions_debug
+                st.write(f"**Buckets loaded:** {debug_info.get('bucket_count', 'Unknown')}")
+                st.write(f"**Prompt size:** {debug_info.get('total_chars', 'Unknown')} chars")
+                if 'buckets_loaded' in debug_info:
+                    st.write("**Bucket names:**")
+                    for name in debug_info.get('buckets_loaded', []):
+                        st.caption(f"  • {name}")
+                if 'error' in debug_info:
+                    st.error(f"Error: {debug_info['error']}")
+            elif chatbot:
+                st.write(f"**Prompt size:** {len(chatbot.instructions)} chars")
+                st.caption("(No debug info - chatbot may need reinitialization)")
+            else:
+                st.caption("Chatbot not initialized yet")
+        except Exception as e:
+            st.caption(f"Debug error: {e}")
+
 # Main chat area
 st.subheader("Conversation")
 
@@ -308,7 +330,18 @@ if user_input:
     # Get chatbot response
     with chat_container:
         with st.chat_message("assistant"):
-            with st.spinner("Thinking..."):
+            # Show reasoning effort so user knows what to expect
+            reasoning = st.session_state.get('chatbot_reasoning', 'medium')
+            effort_times = {
+                'none': '~30 seconds',
+                'low': '~1-2 minutes',
+                'medium': '~2-5 minutes',
+                'high': '~5-15 minutes',
+                'xhigh': '~10-30 minutes'
+            }
+            expected_time = effort_times.get(reasoning, '~2-5 minutes')
+
+            with st.spinner(f"Thinking... (reasoning: {reasoning}, typically {expected_time})"):
                 try:
                     chatbot = st.session_state.chatbot
 

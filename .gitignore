@@ -96,6 +96,7 @@ THEMIS_INTEGRATION_IMPLEMENTATION_PLAN.md
 *.tmp
 *.temp
 nul
+tmpclaude-*-cwd
 
 # Data directory (if contains sensitive data)
 data/*.csv
