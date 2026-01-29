@@ -346,19 +346,29 @@ class ThemisDB:
     # ==================== ANALYTICS METHODS ====================
 
     def get_top_assignees(self, top_n: int = 20, bucket_name: Optional[str] = None,
-                          min_score: float = 0.0) -> List[Dict]:
+                          min_score: float = 0.0, use_relevancy_threshold: bool = False) -> List[Dict]:
         """
         Get top assignees by patent count.
 
         Args:
             top_n: Number of top assignees to return
             bucket_name: Optional bucket to filter by
-            min_score: Minimum bucket score threshold (if bucket_name specified)
+            min_score: Minimum bucket score threshold
+            use_relevancy_threshold: If True, use overall relevancy threshold from project_settings
 
         Returns:
             List of dicts with: assignee, patent_count, and bucket breakdown if applicable
         """
         cursor = self.conn.cursor()
+
+        # Determine the threshold to use
+        if use_relevancy_threshold:
+            if bucket_name:
+                threshold = self.get_threshold_for_bucket(bucket_name)
+            else:
+                threshold = self.get_relevancy_threshold()
+        else:
+            threshold = min_score
 
         if bucket_name and self._is_optimized:
             # Top assignees for a specific bucket
@@ -370,9 +380,26 @@ class ThemisDB:
                 GROUP BY assignee
                 ORDER BY patent_count DESC
                 LIMIT ?
-            """, (bucket_name, min_score, top_n))
+            """, (bucket_name, threshold, top_n))
+        elif self._is_optimized and threshold > 0:
+            # Top assignees overall, but only count patents meeting relevancy threshold
+            # A patent counts if it has ANY bucket score >= threshold
+            cursor.execute("""
+                SELECT bs.assignee, COUNT(DISTINCT bs.pub_number) as patent_count
+                FROM bucket_scores bs
+                WHERE bs.assignee IS NOT NULL AND bs.assignee != ''
+                  AND bs.pub_number IN (
+                      SELECT DISTINCT pub_number
+                      FROM bucket_scores
+                      WHERE score >= ?
+                  )
+                GROUP BY bs.assignee
+                HAVING MAX(bs.score) >= ?
+                ORDER BY patent_count DESC
+                LIMIT ?
+            """, (threshold, threshold, top_n))
         else:
-            # Top assignees overall
+            # Fallback: Top assignees overall (no threshold filtering)
             cursor.execute("""
                 SELECT standardized_current_assignee as assignee,
                        COUNT(*) as patent_count
@@ -485,17 +512,19 @@ class ThemisDB:
         return [dict(row) for row in cursor.fetchall()]
 
     def get_bucket_activity_comparison(self, min_score: float = 0.7,
-                                        recent_years: int = 5) -> List[Dict]:
+                                        recent_years: int = 5,
+                                        use_bucket_thresholds: bool = False) -> List[Dict]:
         """
         Compare activity levels across buckets, including recent trends.
 
         Args:
-            min_score: Minimum score to count as "relevant" to bucket
+            min_score: Minimum score to count as "relevant" to bucket (ignored if use_bucket_thresholds=True)
             recent_years: Number of recent years to analyze for trends
+            use_bucket_thresholds: If True, use per-bucket thresholds from project_settings
 
         Returns:
             List of dicts with: bucket_name, total_patents, recent_patents,
-            growth_indicator, top_assignees
+            growth_indicator, top_assignees, relevancy_threshold
         """
         if not self._is_optimized:
             return []
@@ -503,7 +532,7 @@ class ThemisDB:
         cursor = self.conn.cursor()
 
         # Get current year from data
-        cursor.execute("SELECT MAX(app_year) FROM patents WHERE app_year IS NOT NULL")
+        cursor.execute("SELECT MAX(CAST(app_year AS INTEGER)) FROM patents WHERE app_year IS NOT NULL")
         max_year = cursor.fetchone()[0] or 2024
         cutoff_year = max_year - recent_years
 
@@ -511,12 +540,18 @@ class ThemisDB:
         bucket_names = self.list_buckets()
 
         for bucket in bucket_names:
+            # Use per-bucket threshold if requested, otherwise use the provided min_score
+            if use_bucket_thresholds:
+                threshold = self.get_threshold_for_bucket(bucket)
+            else:
+                threshold = min_score
+
             # Total patents with high score
             cursor.execute("""
                 SELECT COUNT(DISTINCT pub_number)
                 FROM bucket_scores
                 WHERE bucket_name = ? AND score >= ?
-            """, (bucket, min_score))
+            """, (bucket, threshold))
             total = cursor.fetchone()[0]
 
             # Recent patents
@@ -526,7 +561,7 @@ class ThemisDB:
                 JOIN patents p ON bs.pub_number = p.pub_number
                 WHERE bs.bucket_name = ? AND bs.score >= ?
                   AND p.app_year >= ?
-            """, (bucket, min_score, cutoff_year))
+            """, (bucket, threshold, cutoff_year))
             recent = cursor.fetchone()[0]
 
             # Earlier patents (for trend comparison)
@@ -536,7 +571,7 @@ class ThemisDB:
                 JOIN patents p ON bs.pub_number = p.pub_number
                 WHERE bs.bucket_name = ? AND bs.score >= ?
                   AND p.app_year < ? AND p.app_year >= ?
-            """, (bucket, min_score, cutoff_year, cutoff_year - recent_years))
+            """, (bucket, threshold, cutoff_year, cutoff_year - recent_years))
             earlier = cursor.fetchone()[0]
 
             # Calculate growth
@@ -555,7 +590,7 @@ class ThemisDB:
                 GROUP BY assignee
                 ORDER BY count DESC
                 LIMIT 3
-            """, (bucket, min_score))
+            """, (bucket, threshold))
             top_assignees = [{'assignee': row[0], 'count': row[1]} for row in cursor.fetchall()]
 
             results.append({
@@ -564,7 +599,8 @@ class ThemisDB:
                 'recent_patents': recent,
                 'earlier_patents': earlier,
                 'trend': growth,
-                'top_assignees': top_assignees
+                'top_assignees': top_assignees,
+                'relevancy_threshold': threshold
             })
 
         # Sort by total patents descending
@@ -585,7 +621,7 @@ class ThemisDB:
         cursor = self.conn.cursor()
 
         # Get current year from data
-        cursor.execute("SELECT MAX(app_year) FROM patents WHERE app_year IS NOT NULL")
+        cursor.execute("SELECT MAX(CAST(app_year AS INTEGER)) FROM patents WHERE app_year IS NOT NULL")
         max_year = cursor.fetchone()[0] or 2024
         cutoff_year = max_year - recent_years
 
@@ -638,6 +674,59 @@ class ThemisDB:
         # Sort by absolute growth to show biggest movers
         results.sort(key=lambda x: abs(x['growth_pct']), reverse=True)
         return results[:top_n]
+
+    def get_relevancy_threshold(self) -> float:
+        """
+        Get the overall relevancy threshold from project settings.
+
+        Returns:
+            The relevancy threshold (0.0-1.0), defaults to 0.7 if not set
+        """
+        cursor = self.conn.cursor()
+        cursor.execute("SELECT value FROM project_settings WHERE key = 'relevancy_threshold'")
+        row = cursor.fetchone()
+        if row:
+            try:
+                return float(row[0])
+            except (ValueError, TypeError):
+                return 0.7
+        return 0.7
+
+    def get_bucket_thresholds(self) -> Dict[str, float]:
+        """
+        Get per-bucket relevancy thresholds from project settings.
+
+        Returns:
+            Dict mapping bucket names to their thresholds.
+            Empty dict if not set.
+        """
+        cursor = self.conn.cursor()
+        cursor.execute("SELECT value FROM project_settings WHERE key = 'bucket_thresholds'")
+        row = cursor.fetchone()
+        if row:
+            try:
+                return json.loads(row[0])
+            except (json.JSONDecodeError, TypeError):
+                return {}
+        return {}
+
+    def get_threshold_for_bucket(self, bucket_name: str) -> float:
+        """
+        Get the relevancy threshold for a specific bucket.
+
+        Uses bucket-specific threshold if available, otherwise falls back
+        to the overall relevancy threshold.
+
+        Args:
+            bucket_name: Name of the bucket
+
+        Returns:
+            The threshold to use for this bucket (0.0-1.0)
+        """
+        bucket_thresholds = self.get_bucket_thresholds()
+        if bucket_name in bucket_thresholds:
+            return bucket_thresholds[bucket_name]
+        return self.get_relevancy_threshold()
 
     def close(self):
         """Close database connection."""

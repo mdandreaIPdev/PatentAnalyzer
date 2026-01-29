@@ -93,6 +93,8 @@ class ThemisChatbot:
 
         instructions = f"""You are a patent analysis assistant for a Themis landscape study database.
 
+IMPORTANT: Do NOT use markdown formatting in your responses. Avoid using #, ##, *, **, -, or other markdown symbols. Use plain text only. For lists, use simple numbered lists (1. 2. 3.) or write items on separate lines without bullet symbols. For emphasis, use CAPS or quotation marks instead of asterisks.
+
 ## About This Study
 This database contains patents that have been analyzed and categorized into {bucket_count} technology buckets. Each patent has been scored (0.0-1.0) against each bucket based on relevance to that category.
 
@@ -174,8 +176,7 @@ Use these tools to retrieve information from the study:
                         },
                         "min_score": {
                             "type": "number",
-                            "description": "Minimum bucket score threshold",
-                            "default": 0.7,
+                            "description": "Minimum bucket score threshold. Defaults to the threshold configured in Themis for this bucket.",
                         },
                     },
                     "required": ["bucket_name"],
@@ -192,8 +193,7 @@ Use these tools to retrieve information from the study:
                         "bucket_name": {"type": "string", "description": "Bucket name"},
                         "min_bucket_score": {
                             "type": "number",
-                            "description": "Minimum bucket score threshold",
-                            "default": 0.7,
+                            "description": "Minimum bucket score threshold. Defaults to the threshold configured in Themis for this bucket.",
                         },
                         "top_n": {
                             "type": "integer",
@@ -221,8 +221,7 @@ Use these tools to retrieve information from the study:
                         },
                         "min_score": {
                             "type": "number",
-                            "description": "Minimum bucket score if bucket_name is provided",
-                            "default": 0.7,
+                            "description": "Minimum bucket score if bucket_name is provided. Defaults to the threshold configured in Themis.",
                         },
                         "top_n": {
                             "type": "integer",
@@ -305,28 +304,42 @@ Use these tools to retrieve information from the study:
         user_input: str,
         conversation_history: Optional[List[Dict[str, str]]] = None,
         previous_response_id: Optional[str] = None,
-        max_tool_rounds: int = 3,
+        max_tool_rounds: int = 10,
     ) -> Dict[str, Any]:
         """Run a chatbot query and return response plus updated history."""
+        import sys
+
         history = list(conversation_history or [])
         history.append({"role": "user", "content": user_input})
 
+        print(f"DEBUG QUERY: Starting query with input: {user_input[:50]}...", file=sys.stderr)
         response = self._create_response(user_input, previous_response_id)
         tool_calls: List[Dict[str, Any]] = []
         rounds = 0
 
         while True:
             function_calls = self._extract_function_calls(response)
-            if not function_calls or rounds >= max_tool_rounds:
+            print(f"DEBUG QUERY: Round {rounds}, found {len(function_calls)} function calls", file=sys.stderr)
+
+            if not function_calls:
+                print(f"DEBUG QUERY: No function calls, exiting loop", file=sys.stderr)
+                break
+            if rounds >= max_tool_rounds:
+                print(f"DEBUG QUERY: Max rounds ({max_tool_rounds}) reached, exiting loop", file=sys.stderr)
                 break
 
             tool_outputs = []
             for call in function_calls:
-                args = self._parse_tool_args(call.arguments)
-                output = self._dispatch_tool(call.name, args)
+                call_id = getattr(call, 'call_id', None)
+                call_name = getattr(call, 'name', 'unknown')
+                call_args = getattr(call, 'arguments', '{}')
+                print(f"DEBUG QUERY: Processing tool: {call_name}, call_id: {call_id}", file=sys.stderr)
+
+                args = self._parse_tool_args(call_args)
+                output = self._dispatch_tool(call_name, args)
                 tool_calls.append(
                     {
-                        "name": call.name,
+                        "name": call_name,
                         "arguments": args,
                         "output": output,
                     }
@@ -334,15 +347,18 @@ Use these tools to retrieve information from the study:
                 tool_outputs.append(
                     {
                         "type": "function_call_output",
-                        "call_id": call.call_id,
+                        "call_id": call_id,
                         "output": json.dumps(output, ensure_ascii=True),
                     }
                 )
 
+            print(f"DEBUG QUERY: Sending {len(tool_outputs)} tool outputs back to API", file=sys.stderr)
             response = self._create_response(tool_outputs, previous_response_id=response.id)
             rounds += 1
 
         assistant_text = self._extract_message_text(response)
+        print(f"DEBUG QUERY: Final text length: {len(assistant_text)}", file=sys.stderr)
+
         if assistant_text:
             history.append({"role": "assistant", "content": assistant_text})
 
@@ -391,10 +407,20 @@ Use these tools to retrieve information from the study:
             ) from e
 
     def _extract_function_calls(self, response: Any) -> List[Any]:
+        import sys
         calls = []
-        for item in response.output or []:
-            if getattr(item, "type", "") == "function_call":
+        output_items = response.output or []
+        print(f"DEBUG EXTRACT_CALLS: Checking {len(output_items)} output items", file=sys.stderr)
+
+        for item in output_items:
+            item_type = getattr(item, "type", "")
+            if item_type == "function_call":
+                call_name = getattr(item, "name", "unknown")
+                call_id = getattr(item, "call_id", None)
+                print(f"DEBUG EXTRACT_CALLS: Found function_call: {call_name}, id={call_id}", file=sys.stderr)
                 calls.append(item)
+
+        print(f"DEBUG EXTRACT_CALLS: Returning {len(calls)} calls", file=sys.stderr)
         return calls
 
     def _extract_message_text(self, response: Any) -> str:
@@ -475,7 +501,9 @@ Use these tools to retrieve information from the study:
             return {"error": "Missing bucket_name for bucket_query."}
 
         top_n = int(args.get("top_n", 20))
-        min_score = float(args.get("min_score", 0.7))
+        # Use Themis threshold for this bucket as default
+        default_threshold = self.themis_db.get_threshold_for_bucket(bucket_name)
+        min_score = float(args.get("min_score", default_threshold))
         leaders = self.themis_db.find_bucket_leaders(
             bucket_name=bucket_name,
             top_n=top_n,
@@ -485,6 +513,7 @@ Use these tools to retrieve information from the study:
         return {
             "bucket_name": bucket_name,
             "min_score": min_score,
+            "relevancy_threshold_from_themis": default_threshold,
             "results": leaders,
         }
 
@@ -500,7 +529,9 @@ Use these tools to retrieve information from the study:
             return {"error": "Missing query or bucket_name for hybrid_search."}
 
         top_n = int(args.get("top_n", 20))
-        min_bucket_score = float(args.get("min_bucket_score", 0.7))
+        # Use Themis threshold for this bucket as default
+        default_threshold = self.themis_db.get_threshold_for_bucket(bucket_name)
+        min_bucket_score = float(args.get("min_bucket_score", default_threshold))
 
         results = self.embedder.hybrid_search(
             query=query,
@@ -527,7 +558,12 @@ Use these tools to retrieve information from the study:
             return {"error": "Missing assignee for competitive_analysis."}
 
         bucket_name = str(args.get("bucket_name", "")).strip()
-        min_score = float(args.get("min_score", 0.7))
+        # Use Themis threshold as default (bucket-specific if bucket provided, else overall)
+        if bucket_name:
+            default_threshold = self.themis_db.get_threshold_for_bucket(bucket_name)
+        else:
+            default_threshold = self.themis_db.get_relevancy_threshold()
+        min_score = float(args.get("min_score", default_threshold))
         top_n = int(args.get("top_n", 20))
 
         if bucket_name:
@@ -588,9 +624,12 @@ Use these tools to retrieve information from the study:
                 # Add stats if requested
                 if include_stats and self.themis_db.is_optimized():
                     try:
-                        leaders = self.themis_db.find_bucket_leaders(bucket['name'], top_n=5, min_score=0.7)
+                        # Use the threshold configured in Themis for this bucket
+                        bucket_threshold = self.themis_db.get_threshold_for_bucket(bucket['name'])
+                        leaders = self.themis_db.find_bucket_leaders(bucket['name'], top_n=5, min_score=bucket_threshold)
                         result["top_patents"] = leaders
-                        result["high_score_count"] = len(self.themis_db.find_bucket_leaders(bucket['name'], top_n=1000, min_score=0.7))
+                        result["high_score_count"] = len(self.themis_db.find_bucket_leaders(bucket['name'], top_n=1000, min_score=bucket_threshold))
+                        result["relevancy_threshold_used"] = bucket_threshold
                     except Exception:
                         pass
 
@@ -614,8 +653,11 @@ Use these tools to retrieve information from the study:
                     # Add stats if requested
                     if include_stats and self.themis_db.is_optimized():
                         try:
-                            high_score_patents = self.themis_db.find_bucket_leaders(bucket['name'], top_n=1000, min_score=0.7)
+                            # Use the threshold configured in Themis for this bucket
+                            bucket_threshold = self.themis_db.get_threshold_for_bucket(bucket['name'])
+                            high_score_patents = self.themis_db.find_bucket_leaders(bucket['name'], top_n=1000, min_score=bucket_threshold)
                             bucket_info["patents_with_high_score"] = len(high_score_patents)
+                            bucket_info["relevancy_threshold"] = bucket_threshold
                         except Exception:
                             bucket_info["patents_with_high_score"] = "N/A"
 
@@ -638,8 +680,10 @@ Use these tools to retrieve information from the study:
                 # General dataset overview
                 metadata = self.themis_db.get_metadata()
                 date_range = self.themis_db.get_date_range()
-                top_assignees = self.themis_db.get_top_assignees(top_n=5)
+                # Use relevancy threshold from Themis for top assignees
+                top_assignees = self.themis_db.get_top_assignees(top_n=5, use_relevancy_threshold=True)
                 bucket_names = self.themis_db.list_buckets()
+                relevancy_threshold = self.themis_db.get_relevancy_threshold()
 
                 return {
                     "dataset_overview": {
@@ -650,47 +694,62 @@ Use these tools to retrieve information from the study:
                         "unique_assignees": metadata.get('assignee_count', 0),
                         "application_year_range": f"{date_range.get('min_year', 'N/A')} - {date_range.get('max_year', 'N/A')}",
                         "top_5_assignees": top_assignees,
-                        "filing_by_year": date_range.get('patents_by_year', [])[-10:]  # Last 10 years
+                        "filing_by_year": date_range.get('patents_by_year', [])[-10:],  # Last 10 years
+                        "relevancy_threshold_used": relevancy_threshold
                     }
                 }
 
             elif analysis_type == "top_assignees":
                 # Top assignees, optionally filtered by bucket
+                # Always use relevancy thresholds from Themis
                 results = self.themis_db.get_top_assignees(
                     top_n=top_n,
                     bucket_name=bucket_name,
-                    min_score=0.7 if bucket_name else 0.0
+                    use_relevancy_threshold=True
                 )
-                return {
+                if bucket_name:
+                    threshold = self.themis_db.get_threshold_for_bucket(bucket_name)
+                else:
+                    threshold = self.themis_db.get_relevancy_threshold()
+                response = {
                     "top_assignees": results,
                     "filter": {"bucket": bucket_name} if bucket_name else "all patents"
                 }
+                if bucket_name:
+                    response["relevancy_threshold_used"] = threshold
+                return response
 
             elif analysis_type == "filing_trends":
                 # Filing trends over time
+                # Use bucket-specific threshold from Themis, or overall threshold
+                if bucket_name:
+                    threshold = self.themis_db.get_threshold_for_bucket(bucket_name)
+                else:
+                    threshold = self.themis_db.get_relevancy_threshold()
                 trends = self.themis_db.get_filing_trends(
                     bucket_name=bucket_name,
                     assignee=assignee,
-                    min_score=0.7
+                    min_score=threshold
                 )
                 return {
                     "filing_trends": trends,
                     "filter": {
                         "bucket": bucket_name if bucket_name else "all",
                         "assignee": assignee if assignee else "all"
-                    }
+                    },
+                    "relevancy_threshold_used": threshold
                 }
 
             elif analysis_type == "bucket_comparison":
-                # Compare activity across buckets
+                # Compare activity across buckets using per-bucket thresholds from Themis
                 comparison = self.themis_db.get_bucket_activity_comparison(
-                    min_score=0.7,
-                    recent_years=5
+                    recent_years=5,
+                    use_bucket_thresholds=True  # Use thresholds configured in Themis
                 )
                 return {
                     "bucket_comparison": comparison,
                     "analysis_period": "last 5 years vs prior 5 years",
-                    "min_relevance_score": 0.7
+                    "note": "Each bucket uses its configured relevancy threshold from Themis"
                 }
 
             elif analysis_type == "assignee_growth":

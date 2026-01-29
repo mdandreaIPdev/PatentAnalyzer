@@ -47,10 +47,9 @@ else:
 
 def clear_db_cache():
     """Clear the database connection cache."""
-    if USE_STREAMLIT:
-        get_themis_db.clear()
-    else:
-        _db_cache.clear()
+    global _db_cache
+    # Always use the simple cache clear - the @st.cache_resource decorator was removed
+    _db_cache.clear()
 
 
 def get_current_themis_db() -> ThemisDB:

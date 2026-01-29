@@ -410,8 +410,7 @@ class PatentAnalyzerApp:
         )
 
     def run_analysis(self, e):
-        """Execute the analysis"""
-        import threading
+        """Execute the analysis using Flet's run_thread for proper UI updates"""
 
         self.analysis_btn.disabled = True
         self.page.update()
@@ -471,8 +470,8 @@ class PatentAnalyzerApp:
                 self.analysis_btn.disabled = False
                 self.page.update()
 
-        thread = threading.Thread(target=do_analysis, daemon=True)
-        thread.start()
+        # Use Flet's run_thread which properly handles UI updates from background threads
+        self.page.run_thread(do_analysis)
 
     def build_chat_view(self):
         """Chat interface"""
@@ -551,9 +550,8 @@ class PatentAnalyzerApp:
             self.chat_input.value = ""
             self.page.update()
 
-            # Get AI response using Flet's async task runner
-            # This properly integrates with Flet's event loop for UI updates
-            self.page.run_task(self.get_ai_response_async(user_msg))
+            # Get AI response in background thread (same pattern as analysis)
+            self.get_ai_response_threaded(user_msg)
 
         send_btn = ft.IconButton(
             icon=Icons.SEND,
@@ -808,71 +806,93 @@ class PatentAnalyzerApp:
         if update:
             self.page.update()
 
-    async def get_ai_response_async(self, user_msg):
-        """Get AI response asynchronously - integrates with Flet's event loop"""
-        import asyncio
+    def get_ai_response_threaded(self, user_msg):
+        """Get AI response in a background thread using Flet's run_thread for proper UI updates"""
+        import traceback
+        import sys
 
-        thinking_msg = None
-        try:
-            # Show thinking indicator
-            thinking_msg = ft.Container(
-                content=ft.Row([
-                    ft.ProgressRing(width=16, height=16, stroke_width=2),
-                    ft.Text("Thinking...", size=14, italic=True),
-                ]),
-                bgcolor=ft.Colors.GREEN_50,
-                border_radius=10,
-                padding=15,
-            )
-            self.chat_messages.controls.append(thinking_msg)
-            self.page.update()
+        # Show thinking indicator
+        thinking_msg = ft.Container(
+            content=ft.Row([
+                ft.ProgressRing(width=16, height=16, stroke_width=2),
+                ft.Text("Thinking...", size=14, italic=True),
+            ]),
+            bgcolor=ft.Colors.GREEN_50,
+            border_radius=10,
+            padding=15,
+        )
+        self.chat_messages.controls.append(thinking_msg)
+        self.page.update()
 
-            # Get conversation history (all messages except the last user message we just added)
-            conversation_history = self.state['current_session']['messages'][:-1]
-            previous_response_id = self.state['current_session'].get('previous_response_id')
+        def do_chat():
+            try:
+                print(f"DEBUG FLET: Starting chat request", file=sys.stderr)
 
-            # Run the blocking API call in a thread pool to not block the event loop
-            chatbot = self.state['chatbot']
-            loop = asyncio.get_event_loop()
-            result = await loop.run_in_executor(
-                None,  # Use default thread pool
-                lambda: chatbot.chat(
+                # Get conversation history (all messages except the last user message we just added)
+                conversation_history = self.state['current_session']['messages'][:-1]
+                previous_response_id = self.state['current_session'].get('previous_response_id')
+
+                # Call the chatbot API
+                chatbot = self.state['chatbot']
+                result = chatbot.chat(
                     user_input=user_msg,
                     conversation_history=conversation_history,
                     previous_response_id=previous_response_id,
                 )
-            )
 
-            # Remove thinking indicator
-            if thinking_msg in self.chat_messages.controls:
-                self.chat_messages.controls.remove(thinking_msg)
+                print(f"DEBUG FLET: Got result, response length: {len(result.get('response', ''))}", file=sys.stderr)
 
-            # Add actual response
-            response_text = result.get('response', '')
-            self.add_chat_message("assistant", response_text)
-            self.state['current_session']['messages'].append({
-                'role': 'assistant',
-                'content': response_text
-            })
+                # Remove thinking indicator
+                if thinking_msg in self.chat_messages.controls:
+                    self.chat_messages.controls.remove(thinking_msg)
 
-            # Store response ID for next message
-            self.state['current_session']['previous_response_id'] = result.get('response_id')
+                # Add actual response
+                response_text = result.get('response', '')
+                tool_calls = result.get('tool_calls', [])
 
-            # UI update happens automatically when async function returns to event loop
+                if not response_text and tool_calls:
+                    # Model used tools but didn't provide text - summarize what happened
+                    tool_names = [tc.get('name', 'unknown') for tc in tool_calls]
+                    response_text = f"I processed your request using these tools: {', '.join(tool_names)}. However, I didn't generate a text response. Please try rephrasing your question."
 
-        except Exception as e:
-            # Remove thinking indicator if it exists
-            if thinking_msg and thinking_msg in self.chat_messages.controls:
-                self.chat_messages.controls.remove(thinking_msg)
+                if not response_text:
+                    response_text = "(No response received from API)"
 
-            error_msg = ft.Container(
-                content=ft.Text(f"Error: {str(e)}", color=ft.Colors.RED),
-                bgcolor=ft.Colors.RED_50,
-                border_radius=10,
-                padding=15,
-            )
-            self.chat_messages.controls.append(error_msg)
-            self.page.update()
+                self.add_chat_message("assistant", response_text, update=False)
+                self.state['current_session']['messages'].append({
+                    'role': 'assistant',
+                    'content': response_text
+                })
+
+                # Store response ID for next message
+                self.state['current_session']['previous_response_id'] = result.get('response_id')
+
+                # Force UI update - this works because we're using page.run_thread
+                print(f"DEBUG FLET: Updating UI", file=sys.stderr)
+                self.page.update()
+
+            except Exception as e:
+                print(f"DEBUG FLET: Error: {str(e)}", file=sys.stderr)
+                traceback.print_exc(file=sys.stderr)
+
+                # Remove thinking indicator if it exists
+                if thinking_msg in self.chat_messages.controls:
+                    self.chat_messages.controls.remove(thinking_msg)
+
+                error_msg = ft.Container(
+                    content=ft.Column([
+                        ft.Text(f"Error: {str(e)}", color=ft.Colors.RED, weight=ft.FontWeight.BOLD),
+                        ft.Text(traceback.format_exc(), size=10, color=ft.Colors.RED_700),
+                    ]),
+                    bgcolor=ft.Colors.RED_50,
+                    border_radius=10,
+                    padding=15,
+                )
+                self.chat_messages.controls.append(error_msg)
+                self.page.update()
+
+        # Use Flet's run_thread which properly handles UI updates from background threads
+        self.page.run_thread(do_chat)
 
     def build_results_view(self):
         """Results display (placeholder)"""
